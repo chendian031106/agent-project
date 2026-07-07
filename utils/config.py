@@ -1,44 +1,51 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
-from dotenv import load_dotenv
 
-load_dotenv()
-    # PostgreSQL 配置
+
 class Settings(BaseSettings):
-    POSTGRES_HOST: str 
-    POSTGRES_PORT: int 
-    POSTGRES_USER: str 
-    POSTGRES_PASSWORD: str 
-    POSTGRES_DB: str 
-    
+    POSTGRES_HOST: str = "localhost"
+    POSTGRES_PORT: int = 5432
+    POSTGRES_USER: str = "admin"
+    POSTGRES_PASSWORD: str = "password"
+    POSTGRES_DB: str = "douyin_crew"
+
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6379
     REDIS_PASSWORD: str = ""
-    
+
     # DashScope / 阿里云百炼
     DASHSCOPE_API_KEY: str = ""
     QWEN_API_KEY: str = ""
     QWEN_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    QWEN_MODEL: str = "qwen-plus"
+    QWEN_LONG_MODEL: str = "qwen-long"
+
+    # LangSmith 监控
+    LANGCHAIN_TRACING_V2: bool = True
+    LANGCHAIN_ENDPOINT: str = "https://api.smith.langchain.com"
+    LANGCHAIN_API_KEY: str = ""
+    LANGCHAIN_PROJECT: str = "douyin-crew"
 
     DOUYIN_COOKIE: str = ""
-    
+
     API_HOST: str = "0.0.0.0"
     API_PORT: int = 8000
     API_SECRET_KEY: str = "your_secret_key"
-    
+
     VIDEO_STORAGE_PATH: Path = Path("./data/videos")
     PDF_STORAGE_PATH: Path = Path("./data/pdfs")
     MODEL_CACHE_PATH: Path = Path("./data/models")
-    
+
     CRAWL_INTERVAL: int = 3600
     MAX_RETRY: int = 3
     TIMEOUT: int = 30
-    
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_file_encoding="utf-8")
+
 
 settings = Settings()
 
-# 如果设置了 QWEN_API_KEY 但 DASHSCOPE_API_KEY 为空，自动填充
+# 自动填充 DASHSCOPE_API_KEY
 if not settings.DASHSCOPE_API_KEY and settings.QWEN_API_KEY:
     settings.DASHSCOPE_API_KEY = settings.QWEN_API_KEY
 

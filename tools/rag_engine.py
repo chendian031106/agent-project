@@ -15,12 +15,16 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from langchain.tools import tool
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, func, or_
+from sqlalchemy.types import String
 
 from database.models import KnowledgeBase
 from database.session import SessionLocal
 from langchain_community.embeddings import DashScopeEmbeddings
+from tools.query_cache import cached_search, get_cache, QueryCache
+from tools.reranker import rerank
 from utils.config import settings
 from utils.logger import logger
 
@@ -315,6 +319,14 @@ class RAGEngine:
         keyword_weight = max(0.0, min(keyword_weight, 1.0))
         tags = tags or []
 
+        # === 缓存检查 ===
+        _cache = get_cache()
+        _cache_key = QueryCache.build_key(query, top_k, author, tags)
+        cached_result = _cache.get(_cache_key)
+        if cached_result is not None:
+            logger.info(f"[RAG] 搜索缓存命中 | key={_cache_key[:8]}... | 条数={len(cached_result)}")
+            return cached_result
+
         # 查询向量
         query_embedding = self.embedding_service.embed_query(query)
         if not query_embedding:
@@ -431,7 +443,15 @@ class RAGEngine:
 
             # 按综合得分降序排列
             results.sort(key=lambda x: x.combined_score, reverse=True)
-            results = results[:top_k]
+
+            # ========== LLM 重排序 ==========
+            if results:
+                result_dicts = [r.model_dump() for r in results]
+                reranked = rerank(query, result_dicts, top_k=top_k)
+                results = [SearchResult(**r) for r in reranked]
+
+            # ========== 写入缓存 ==========
+            _cache.put(_cache_key, results)
 
             logger.info(f"[RAG] 搜索完成 | 返回 {len(results)} 条")
             return results
