@@ -1,7 +1,7 @@
 """
 视频处理工作流 — LangGraph StateGraph
 
-完整流水线：下载 → 语音提取 → OCR提取 → 内容分析 →  PDF报告 → 知识入库
+完整流水线：下载 → 内容提取（语音转文字）→ 内容分析 → PDF报告 → 知识入库
 使用条件边做错误处理：任一节点失败则跳过后续处理，直接结束。
 """
 
@@ -10,7 +10,7 @@ from typing import Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from tools.douyin_crawler import crawl_videos, get_video_info
+from tools.douyin_crawler import download_video_audio, get_video_info
 from utils.logger import logger
 
 
@@ -22,7 +22,7 @@ class VideoProcessingState(TypedDict):
 
     # 输入
     url: str
-    douyin_id: str  # 抖音号（可选，如不指定则从 url 提取）
+    keyword: str  # 搜索关键词/主题（可选）
 
     # 下载阶段
     video_info: Optional[dict]
@@ -56,32 +56,38 @@ class VideoProcessingState(TypedDict):
 
 
 def _download_video(state: VideoProcessingState) -> dict:
-    """节点1：下载视频"""
-    logger.info(f"[workflow] 开始下载: url={state['url']}")
+    """节点1：获取视频元数据并下载音频"""
+    url = state.get("url", "")
+    logger.info(f"[workflow] 开始处理视频: url={url[:80]}")
 
     try:
-        douyin_id = state.get("douyin_id") or ""
-        raw = crawl_videos.invoke({"douyin_id": douyin_id, "count": 1})
-
+        # 获取视频元信息
+        info_raw = get_video_info.invoke({"video_url": url})
         try:
-            result = json.loads(raw) if isinstance(raw, str) else raw
+            info_result = json.loads(info_raw) if isinstance(info_raw, str) else info_raw
         except (json.JSONDecodeError, TypeError):
-            result = {"success": False, "error": "结果解析失败"}
+            info_result = {"success": False, "error": "元信息解析失败"}
 
-        if result.get("success") and result.get("data"):
-            videos = result["data"]
-            if isinstance(videos, list) and len(videos) > 0:
-                video = videos[0] if isinstance(videos[0], dict) else {}
-                return {
-                    "video_info": video,
-                    "video_path": video.get("video_path", ""),
-                    "download_error": None,
-                }
+        video_info = info_result.get("data", {}) if info_result.get("success") else {}
+
+        # 下载音频
+        audio_raw = download_video_audio.invoke({"video_url": url})
+        try:
+            audio_result = json.loads(audio_raw) if isinstance(audio_raw, str) else audio_raw
+        except (json.JSONDecodeError, TypeError):
+            audio_result = {"success": False, "error": "音频下载结果解析失败"}
+
+        if audio_result.get("success"):
+            return {
+                "video_info": video_info or {"video_id": audio_result.get("video_id", "")},
+                "video_path": audio_result.get("audio_path", ""),
+                "download_error": None,
+            }
 
         return {
-            "video_info": None,
+            "video_info": video_info or None,
             "video_path": None,
-            "download_error": result.get("error", "下载失败：未获取到视频数据"),
+            "download_error": audio_result.get("error", "下载失败：未获取到视频数据"),
         }
 
     except Exception as e:
@@ -93,52 +99,51 @@ def _download_video(state: VideoProcessingState) -> dict:
         }
 
 
-def _extract_audio(state: VideoProcessingState) -> dict:
-    """节点2：语音转文本（预留节点，需接入 STT 工具）"""
+def _extract_content(state: VideoProcessingState) -> dict:
+    """节点2：内容提取 — 语音转文字（OCR 暂时注释，后续可扩展）"""
     video_path = state.get("video_path")
     if not video_path:
-        return {"audio_text": None, "extract_error": "视频路径为空"}
+        return {"audio_text": None, "extract_error": "音频路径为空"}
 
-    logger.info(f"[workflow] 开始语音提取: {video_path}")
+    logger.info(f"[workflow] 开始内容提取（语音转文字）: {video_path}")
 
-    # TODO: 接入 SpeechToText 工具
-    # from tools.speech_to_text import transcribe_audio
-    # audio_text = transcribe_audio.invoke({"video_path": video_path})
-    logger.warning("[workflow] STT 工具尚未接入，跳过语音提取")
+    text_parts = []
 
-    return {
-        "audio_text": None,
-        "extract_error": None,  # 设为 None 让流程继续（可选步骤）
-    }
+    # ---------- 语音转文字 ----------
+    try:
+        from agents.content_processor import ContentProcessorAgent
 
+        agent = ContentProcessorAgent()
+        audio_text = agent.extract_audio(video_path)
 
-def _extract_ocr(state: VideoProcessingState) -> dict:
-    """节点3：OCR 文字识别（预留节点，需接入 OCR 工具）"""
-    video_path = state.get("video_path")
-    if not video_path:
-        return {"ocr_text": None, "subtitle_text": None}
+        if audio_text:
+            text_parts.append(audio_text)
+            logger.info(f"[workflow] 语音提取完成（{len(audio_text)} 字符）")
+        else:
+            logger.warning("[workflow] 语音提取返回空结果")
+    except Exception as e:
+        logger.error(f"[workflow] 语音提取失败: {type(e).__name__}: {e}")
+        # 非致命错误，继续
 
-    logger.info(f"[workflow] 开始 OCR 提取: {video_path}")
-
-    # TODO: 接入 OCR 工具
+    # ---------- OCR 提取（预留） ----------
+    # TODO: 接入 OCR 工具后在此处扩展
     # from tools.ocr_service import ocr_video
-    # ocr_text = ocr_video.invoke({"video_path": video_path})
-    logger.warning("[workflow] OCR 工具尚未接入，跳过画面文字提取")
+    # ocr_result = ocr_video.invoke({"video_path": video_path})
+    # if ocr_result:
+    #     text_parts.append(ocr_result)
 
+    combined = "\n".join(text_parts) if text_parts else None
     return {
-        "ocr_text": None,
-        "subtitle_text": None,
+        "audio_text": combined,
+        "extract_error": None if combined else "内容提取为空",
     }
 
 
 def _analyze_content(state: VideoProcessingState) -> dict:
-    """节点4：内容深度分析（使用 AnalyzerAgent）"""
-    # 合并所有文本内容
+    """节点3：内容深度分析（使用 ContentProcessorAgent）"""
+    # 合并所有文本内容（语音转文字 + 视频元数据）
     texts = [
         state.get("audio_text"),
-        state.get("ocr_text"),
-        state.get("subtitle_text"),
-        # 如果有视频标题/描述，也加入分析
         state.get("video_info", {}).get("title", ""),
         state.get("video_info", {}).get("description", ""),
     ]
@@ -151,10 +156,9 @@ def _analyze_content(state: VideoProcessingState) -> dict:
     logger.info(f"[workflow] 开始内容分析（文本长度: {len(all_content)} 字符）")
 
     try:
-        # 延迟导入，避免 analyzer_agent.py 中 crewai 未安装的问题
-        from agents.analyzer_agent import AnalyzerAgent
+        from agents.content_processor import ContentProcessorAgent
 
-        agent = AnalyzerAgent()
+        agent = ContentProcessorAgent()
         result = agent.analyze_content(all_content)
 
         return {
@@ -167,6 +171,76 @@ def _analyze_content(state: VideoProcessingState) -> dict:
         return {"analysis_result": None, "analysis_error": str(e)}
 
 
+# ============ 文本清洗 ============
+
+
+def _clean_transcript(text: str) -> str:
+    """清洗STT转写文本：去除冗余内容，保留核心信息
+
+    处理步骤：
+    1. 去除空段落和仅含标点的段落
+    2. 去除纯填充词段落（嗯、啊、呃等）
+    3. 去除过短的噪音段落（1-2字符且非数字/英文）
+    4. 去重：去除完全相同的相邻段落
+    5. 合并过短的连续段落（<20字）为一个段落
+    """
+    if not text:
+        return ""
+
+    import re
+
+    lines = text.split("\n")
+    cleaned = []
+
+    # 填充词正则
+    filler_pattern = re.compile(r"^(嗯|啊|呃|哦|哈|嘿|呐|嘛|呀|吧|呢|吗|咯|哟|呵|哈|嘿|哎|喂|唔|呃|哦)+$")
+
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        # 去除仅含标点或空格的段落
+        if re.match(r"^[，。！？、；：\"\"''（）【】《》「」『』……—·\s]+$", line):
+            continue
+        # 去除纯填充词段落
+        if filler_pattern.match(line):
+            continue
+        # 去除过短的噪音段落（1-2个字符且不是数字/英文）
+        if len(line) <= 2 and not re.match(r"^[a-zA-Z0-9]+$", line):
+            continue
+        cleaned.append(line)
+
+    # 去重：去除完全相同的相邻段落
+    deduped = []
+    prev = ""
+    for line in cleaned:
+        if line != prev:
+            deduped.append(line)
+            prev = line
+
+    # 合并过短的连续段落（<20字）为一个段落
+    merged = []
+    buffer = ""
+    for line in deduped:
+        if len(line) < 20 and buffer:
+            buffer += line
+        elif len(line) < 20:
+            buffer = line
+        else:
+            if buffer:
+                merged.append(buffer)
+                buffer = ""
+            merged.append(line)
+    if buffer:
+        merged.append(buffer)
+
+    # 如果清洗后内容为空，保留原始文本的头部
+    if not merged:
+        return text[:1000]
+
+    return "\n".join(merged)
+
+
 def _generate_report(state: VideoProcessingState) -> dict:
     """节点5：生成 PDF 分析报告（移至分析后立即执行）"""
     analysis = state.get("analysis_result")
@@ -175,6 +249,22 @@ def _generate_report(state: VideoProcessingState) -> dict:
     if not analysis:
         return {"report_path": None, "report_error": "无分析结果，无法生成报告"}
 
+    # 检查视频是否已在知识库中（防重复：已入库则跳过PDF生成和入库）
+    video_id = video_info.get("video_id", "") if video_info else ""
+    if video_id:
+        try:
+            from tools.rag_engine import RAGEngine
+            rag = RAGEngine()
+            if rag.exists_impl(video_id=video_id):
+                logger.info(f"[workflow] 视频 {video_id} 已在知识库中，跳过PDF生成和入库")
+                return {
+                    "report_path": None,
+                    "report_error": None,
+                    "_skip_ingest": True,  # 标记下游跳过入库
+                }
+        except Exception:
+            pass  # 检查失败不影响主流程
+
     logger.info("[workflow] 开始生成 PDF 报告（步骤 1/3：生成文档）")
 
     try:
@@ -182,6 +272,10 @@ def _generate_report(state: VideoProcessingState) -> dict:
         from tools.pdf_generator import generate_pdf_report
         title = video_info.get("title", "分析报告") if video_info else "分析报告"
         author = video_info.get("author", "") if video_info else ""
+
+        # 清洗原始文本，作为PDF附录供RAG检索
+        raw_audio = state.get("audio_text") or ""
+        cleaned_text = _clean_transcript(raw_audio) if raw_audio else ""
 
         raw = generate_pdf_report.invoke({
             "title": title,
@@ -194,9 +288,7 @@ def _generate_report(state: VideoProcessingState) -> dict:
             "sentiment_label": analysis.get("sentiment_label", "中性") if isinstance(analysis, dict) else "中性",
             "categories": analysis.get("categories", []) if isinstance(analysis, dict) else [],
             "video_metadata": video_info or {},
-            "transcript": state.get("audio_text") or "",
-            "ocr_text": state.get("ocr_text") or "",
-            "subtitle_text": state.get("subtitle_text") or "",
+            "raw_text": cleaned_text,
         })
 
         try:
@@ -392,19 +484,16 @@ def _ingest_analysis_direct(state: VideoProcessingState) -> dict:
 
 
 def _route_after_download(state: VideoProcessingState) -> str:
-    """下载后路由：成功 → extract_audio，失败 → END"""
+    """下载后路由：成功 → extract，失败 → END"""
     if state.get("download_error"):
         logger.warning(f"[workflow] 下载失败，终止流程: {state['download_error']}")
         return "end"
-    return "extract_audio"
+    return "extract"
 
 
 def _route_after_extract(state: VideoProcessingState) -> str:
-    """提取后路由：有内容 → analyze，无内容但无错误 → analyze（允许空内容），有错误 → END"""
-    if state.get("extract_error"):
-        # 如果有文本内容但提取部分失败，继续分析
-        if state.get("audio_text") or state.get("ocr_text"):
-            return "analyze"
+    """提取后路由：有内容 → analyze，无内容 → END"""
+    if state.get("extract_error") and not state.get("audio_text"):
         return "end"
     return "analyze"
 
@@ -417,8 +506,8 @@ def _route_after_analyze(state: VideoProcessingState) -> str:
 
 
 def _route_after_generate(state: VideoProcessingState) -> str:
-    """PDF 生成后路由：成功 → process_pdf（预处理），失败 → END"""
-    if state.get("report_error"):
+    """PDF 生成后路由：成功 → process_pdf（预处理），失败或已存在 → END"""
+    if state.get("report_error") or state.get("_skip_ingest"):
         return "end"
     return "process_pdf"
 
@@ -456,8 +545,7 @@ class VideoProcessingWorkflow:
 
         # 注册节点
         workflow.add_node("download", _download_video)
-        workflow.add_node("extract_audio", _extract_audio)
-        workflow.add_node("extract_ocr", _extract_ocr)
+        workflow.add_node("extract", _extract_content)
         workflow.add_node("analyze", _analyze_content)
         workflow.add_node("generate", _generate_report)
         workflow.add_node("process_pdf", _process_pdf)
@@ -466,19 +554,16 @@ class VideoProcessingWorkflow:
         # 定义边：START → download
         workflow.add_edge(START, "download")
 
-        # 条件边：download → extract_audio / END
+        # 条件边：download → extract / END
         workflow.add_conditional_edges(
             "download",
             _route_after_download,
-            {"extract_audio": "extract_audio", "end": END},
+            {"extract": "extract", "end": END},
         )
 
-        # 顺序边：extract_audio → extract_ocr
-        workflow.add_edge("extract_audio", "extract_ocr")
-
-        # 条件边：extract_ocr → analyze / END
+        # 条件边：extract → analyze / END
         workflow.add_conditional_edges(
-            "extract_ocr",
+            "extract",
             _route_after_extract,
             {"analyze": "analyze", "end": END},
         )
@@ -490,14 +575,14 @@ class VideoProcessingWorkflow:
             {"generate": "generate", "end": END},
         )
 
-        # 条件边：generate → process_pdf（预处理 PDF 用于 RAG）/ END
+        # 条件边：generate → process_pdf / END
         workflow.add_conditional_edges(
             "generate",
             _route_after_generate,
             {"process_pdf": "process_pdf", "end": END},
         )
 
-        # 条件边：process_pdf → ingest（入库到向量库）/ END
+        # 条件边：process_pdf → ingest / END
         workflow.add_conditional_edges(
             "process_pdf",
             _route_after_process_pdf,
@@ -514,20 +599,20 @@ class VideoProcessingWorkflow:
     def run(
         self,
         url: str = "",
-        douyin_id: str = "",
+        keyword: str = "",
     ) -> dict:
         """运行完整视频处理流水线
 
         Args:
-            url: 抖音视频或主页 URL
-            douyin_id: 抖音号（可选）
+            url: 抖音视频 URL
+            keyword: 搜索关键词/主题（可选）
 
         Returns:
             最终的 VideoProcessingState 字典
         """
         initial_state: VideoProcessingState = {
             "url": url,
-            "douyin_id": douyin_id,
+            "keyword": keyword,
             "video_info": None,
             "video_path": None,
             "download_error": None,
@@ -545,7 +630,7 @@ class VideoProcessingWorkflow:
             "ingest_error": None,
         }
 
-        logger.info(f"[workflow] VideoProcessingWorkflow 开始运行 | url={url} | douyin_id={douyin_id}")
+        logger.info(f"[workflow] VideoProcessingWorkflow 开始运行 | url={url} | keyword={keyword}")
         result = self.graph.invoke(initial_state)
         logger.info(f"[workflow] VideoProcessingWorkflow 运行完成")
 

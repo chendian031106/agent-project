@@ -4,6 +4,7 @@ from datetime import datetime
 
 class CrawlRequest(BaseModel):
     urls: List[HttpUrl]
+    crawl_type: str = "both"  # video / audio / both
     auto_monitor: bool = False
     monitor_interval: int = 3600
 
@@ -17,6 +18,7 @@ class QueryRequest(BaseModel):
     question: str
     top_k: int = 5
     similarity_threshold: float = 0.7
+    video_id: str = ""
 
 class PDFGenerateRequest(BaseModel):
     video_ids: List[str]

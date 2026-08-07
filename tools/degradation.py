@@ -296,9 +296,9 @@ def _run_fallback(prefix: str, fallback: Any) -> Any:
 
 # ---- 爬虫降级 ----
 
-def degrade_crawler(douyin_id: str = "", keyword: str = "") -> dict:
+def degrade_crawler(url: str = "", keyword: str = "") -> dict:
     """爬虫服务不可用时的降级方案"""
-    logger.info(f"[Degrade:crawler] 使用降级方案 | douyin_id={douyin_id} | keyword={keyword}")
+    logger.info(f"[Degrade:crawler] 使用降级方案 | url={url[:60] if url else ''} | keyword={keyword}")
     return {
         "success": False,
         "degraded": True,

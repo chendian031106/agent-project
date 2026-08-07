@@ -13,7 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from api.routers import crawler, videos, analysis, knowledge, pdf, report, chat
+from api.routers import crawler, videos, analysis, knowledge, pdf, report, chat, workflow, documents
 from database.session import init_db
 from utils.config import settings
 from utils.logger import logger
@@ -67,6 +67,8 @@ app.include_router(knowledge.router, prefix="/api")
 app.include_router(pdf.router, prefix="/api")
 app.include_router(report.router)  # /api/v1/report/*
 app.include_router(chat.router)    # /api/v1/chat/*
+app.include_router(workflow.router, prefix="/api")
+app.include_router(documents.router)  # /api/v1/documents/*
 
 # ====================================================================
 # MCP 端点

@@ -53,6 +53,7 @@ class SearchResult(BaseModel):
 
     doc_id: int = Field(default=0, description="文档ID")
     video_id: str = Field(default="", description="关联视频ID")
+    source_url: str = Field(default="", description="来源URL")
     content: str = Field(default="", description="匹配文本内容")
     title: str = Field(default="", description="文档标题")
     author: str = Field(default="", description="博主昵称")
@@ -213,6 +214,7 @@ class RAGEngine:
         """添加文档到知识库
 
         自动分块、向量化、存入 PostgreSQL。
+        如果 video_id 不为空且已存在记录，先删除旧记录再插入新记录（防重复入库）。
 
         Args:
             contents: 文本内容列表
@@ -233,6 +235,12 @@ class RAGEngine:
 
         tags = tags or []
         metadata = metadata or {}
+
+        # 防重复：如果 video_id 不为空，先删除该视频的旧记录
+        if video_id:
+            deleted = self.delete_impl(video_id=video_id)
+            if deleted > 0:
+                logger.info(f"[RAG] 已删除 {deleted} 条旧记录 (video_id={video_id})")
 
         all_chunks: List[Tuple[str, int]] = []
         for content in contents:
@@ -294,6 +302,7 @@ class RAGEngine:
         start_time: str = "",
         end_time: str = "",
         keyword_weight: float = 0.3,
+        video_id: str = "",
     ) -> List[SearchResult]:
         """混合搜索（向量 + 关键词）
 
@@ -305,6 +314,7 @@ class RAGEngine:
             start_time: 起始时间（ISO 8601）
             end_time: 结束时间（ISO 8601）
             keyword_weight: 关键词权重（0-1，0=纯向量，1=纯关键词）
+            video_id: 按视频 ID 过滤
 
         Returns:
             搜索结果列表，按综合得分降序
@@ -312,7 +322,8 @@ class RAGEngine:
         logger.info(
             f"[RAG] 搜索 | query='{query[:50]}...' | top_k={top_k} | "
             f"author='{author}' | tags={tags} | "
-            f"time={start_time}~{end_time} | kw_weight={keyword_weight}"
+            f"time={start_time}~{end_time} | kw_weight={keyword_weight} | "
+            f"video_id={video_id}"
         )
 
         top_k = max(1, min(top_k, 50))
@@ -321,7 +332,7 @@ class RAGEngine:
 
         # === 缓存检查 ===
         _cache = get_cache()
-        _cache_key = QueryCache.build_key(query, top_k, author, tags)
+        _cache_key = QueryCache.build_key(query, top_k, author, tags, video_id=video_id)
         cached_result = _cache.get(_cache_key)
         if cached_result is not None:
             logger.info(f"[RAG] 搜索缓存命中 | key={_cache_key[:8]}... | 条数={len(cached_result)}")
@@ -344,8 +355,10 @@ class RAGEngine:
             if author:
                 filters.append(KnowledgeBase.author == author)
 
+            if video_id:
+                filters.append(KnowledgeBase.video_id == video_id)
+
             if tags:
-                # JSON 数组包含任一标签：使用 cast + ilike 兼容性更好的方式
                 tag_conditions = [
                     KnowledgeBase.tags.cast(String).ilike(f"%{tag}%")
                     for tag in tags
@@ -376,7 +389,7 @@ class RAGEngine:
                 logger.info("[RAG] 无匹配结果")
                 return []
 
-            # Python 层余弦相似度（避免 pgvector 扩展依赖）
+            # Python 层余弦相似度
             query_vec = np.array(query_embedding, dtype=np.float32)
             query_norm = np.linalg.norm(query_vec)
             if query_norm == 0:
@@ -430,6 +443,7 @@ class RAGEngine:
                     SearchResult(
                         doc_id=entry.id,
                         video_id=entry.video_id or "",
+                        source_url=entry.source_url or "",
                         content=entry.content,
                         title=entry.title or "",
                         author=entry.author or "",
@@ -539,6 +553,7 @@ class RAGEngine:
                 SearchResult(
                     doc_id=r.id,
                     video_id=r.video_id or "",
+                    source_url=r.source_url or "",
                     content=r.content,
                     title=r.title or "",
                     author=r.author or "",
@@ -638,7 +653,7 @@ class RAGEngine:
                 # 重新嵌入
                 new_emb = self.embedding_service.embed_query(content)
                 if new_emb:
-                    entry.embedding = new_emb
+                    entry.embedding = json.dumps(new_emb)  # 存为 JSON 字符串
 
             if title:
                 entry.title = title
@@ -658,6 +673,22 @@ class RAGEngine:
         except Exception as e:
             db.rollback()
             logger.error(f"[RAG] 更新失败: {type(e).__name__}: {e}")
+            return False
+        finally:
+            db.close()
+
+    def exists_impl(self, video_id: str) -> bool:
+        """检查视频是否已在知识库中有记录"""
+        if not video_id:
+            return False
+        db = self._get_session()
+        try:
+            count = db.query(func.count(KnowledgeBase.id)).filter(
+                KnowledgeBase.video_id == video_id
+            ).scalar() or 0
+            return count > 0
+        except Exception as e:
+            logger.error(f"[RAG] 检查存在失败: {e}")
             return False
         finally:
             db.close()

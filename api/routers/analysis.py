@@ -7,6 +7,7 @@ from database.models import Video, VideoContent, AnalysisResult as AnalysisResul
 from tools.speech_to_text import SpeechToText
 # from tools.ocr_service import OCRService  # OCR 暂时注释
 from tools.llm_service import LLMService
+from tools.rag_engine import RAGEngine
 from utils.logger import logger
 from datetime import datetime
 
@@ -75,6 +76,19 @@ async def analyze_video(
     
     video.status = 'analyzed'
     db.commit()
+    
+    # 自动入库到知识库
+    try:
+        rag = RAGEngine()
+        rag.add_documents_impl(
+            contents=[all_content],
+            video_id=video_id,
+            title=video.title or "",
+            author=video.author or "",
+        )
+        logger.info(f"分析结果已自动入库: {video_id}")
+    except Exception as e:
+        logger.warning(f"知识库入库失败（不影响分析结果）: {e}")
     
     logger.info(f"视频分析完成: {video_id}")
     

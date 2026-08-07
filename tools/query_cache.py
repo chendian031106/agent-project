@@ -131,9 +131,10 @@ class QueryCache:
         top_k: int = 5,
         author: str = "",
         tags: Optional[List[str]] = None,
+        video_id: str = "",
     ) -> str:
         """根据搜索参数生成缓存 key"""
-        raw = f"{query}|{top_k}|{author}|{json.dumps(tags or [], sort_keys=True)}"
+        raw = f"{query}|{top_k}|{author}|{video_id}|{json.dumps(tags or [], sort_keys=True)}"
         return hashlib.md5(raw.encode("utf-8")).hexdigest()
 
 

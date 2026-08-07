@@ -78,9 +78,9 @@ SYSTEM_PROMPT = """你是抖音内容分析系统的意图识别专家。
 
 == 可识别的意图 ==
 
-1. crawl_video — 用户想要爬取/获取某个抖音账号的视频
-   例: "爬取抖音号 kon898 的最新视频"
-   例: "获取张三的最近5条视频"
+1. crawl_video — 用户想要爬取某个抖音视频的音频
+   例: "帮我爬一下这个视频 https://www.douyin.com/video/123456"
+   例: "提取这个视频的音频 https://v.douyin.com/xxxxx/"
 
 2. query_knowledge — 用户想基于已有知识库查询/问答
    例: "之前爬过的视频里，有哪些提到了AI技术？"
@@ -101,32 +101,34 @@ SYSTEM_PROMPT = """你是抖音内容分析系统的意图识别专家。
     "confidence": 0.0~1.0,
     "reason": "简短的分析理由",
     "entities": {
-        "douyin_id": "提取出的抖音号（如果有）",
-        "keyword": "提取出的关键词（如果有）",
-        "url": "提取出的URL（如果有）"
+        "url": "提取出的抖音视频URL（如果有）",
+        "keyword": "提取出的关键词/主题（如果有）"
     },
     "clarification_question": "如果 confidence 在0.5~0.85之间，填写追问问题；否则填空字符串"
 }
 
 == Few-Shot 示例 ==
 
-【用户】爬取 kon898 的最新视频
-【输出】{"intent": "crawl_video", "confidence": 0.95, "reason": "明确要求爬取抖音视频，提供了抖音号", "entities": {"douyin_id": "kon898", "keyword": ""}, "clarification_question": ""}
+【用户】帮我爬一下这个视频 https://www.douyin.com/video/1234567890
+【输出】{"intent": "crawl_video", "confidence": 0.96, "reason": "明确要求爬取抖音视频，提供了视频URL", "entities": {"url": "https://www.douyin.com/video/1234567890", "keyword": ""}, "clarification_question": ""}
+
+【用户】提取这个视频的音频 https://v.douyin.com/abc123/
+【输出】{"intent": "crawl_video", "confidence": 0.94, "reason": "要求提取视频音频，提供了抖音短链接", "entities": {"url": "https://v.douyin.com/abc123/", "keyword": ""}, "clarification_question": ""}
 
 【用户】之前有没有关于大模型的视频
-【输出】{"intent": "query_knowledge", "confidence": 0.92, "reason": "用户在查询知识库中已有的内容", "entities": {"keyword": "大模型", "douyin_id": ""}, "clarification_question": ""}
+【输出】{"intent": "query_knowledge", "confidence": 0.92, "reason": "用户在查询知识库中已有的内容", "entities": {"keyword": "大模型", "url": ""}, "clarification_question": ""}
 
-【用户】帮我分析一下这个视频
-【输出】{"intent": "generate_report", "confidence": 0.88, "reason": "用户要求分析视频并生成结果", "entities": {"keyword": "", "douyin_id": ""}, "clarification_question": ""}
+【用户】帮我分析一下这个视频，内容是人工智能
+【输出】{"intent": "generate_report", "confidence": 0.88, "reason": "用户要求分析视频并生成报告", "entities": {"keyword": "人工智能", "url": ""}, "clarification_question": ""}
 
 【用户】视频
-【输出】{"intent": "unknown", "confidence": 0.35, "reason": "输入过于简短模糊，无法判断具体意图", "entities": {}, "clarification_question": "你是想爬取抖音视频、查询已有视频内容，还是生成分析报告？请具体说明。"}
+【输出】{"intent": "unknown", "confidence": 0.35, "reason": "输入过于简短模糊，无法判断具体意图", "entities": {}, "clarification_question": "你是想爬取抖音视频、查询已有视频内容，还是生成分析报告？请提供视频链接或具体说明。"}
 
 【用户】你好
 【输出】{"intent": "unknown", "confidence": 0.10, "reason": "问候语，不包含任何业务意图", "entities": {}, "clarification_question": "请问你需要我做什么？我可以帮你爬取抖音视频、查询知识库内容或生成分析报告。"}
 
 【用户】我想看看
-【输出】{"intent": "unknown", "confidence": 0.25, "reason": "表达模糊，无法确定具体任务", "entities": {}, "clarification_question": "你是想爬视频还是查询视频内容？请告诉我具体的抖音号或关键词。"}
+【输出】{"intent": "unknown", "confidence": 0.25, "reason": "表达模糊，无法确定具体任务", "entities": {}, "clarification_question": "你是想爬视频还是查询视频内容？请提供视频链接或关键词。"}
 """
 
 

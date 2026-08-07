@@ -16,11 +16,17 @@ class LLMService:
 
     def __init__(self, model: str = "deepseek-chat"):
         self.model = model
-        self.api_key = settings.DEEPSEEK_API_KEY
-        self.api_base = settings.DEEPSEEK_API_BASE
+        # 优先使用 DeepSeek，未配置时回退到 Qwen
+        if settings.DEEPSEEK_API_KEY and settings.DEEPSEEK_API_KEY != "your_deepseek_api_key":
+            self.api_key = settings.DEEPSEEK_API_KEY
+            self.api_base = settings.DEEPSEEK_API_BASE
+        else:
+            self.api_key = settings.DASHSCOPE_API_KEY or settings.QWEN_API_KEY
+            self.api_base = settings.QWEN_BASE_URL or "https://dashscope.aliyuncs.com/compatible-mode/v1"
+            self.model = "qwen-plus"
 
-        if not self.api_key or self.api_key == "your_deepseek_api_key":
-            logger.warning("[LLMService] DEEPSEEK_API_KEY 未配置，LLM 调用将失败")
+        if not self.api_key:
+            logger.warning("[LLMService] 未配置任何 API Key，LLM 调用将失败")
 
         logger.info(f"[LLMService] 初始化完成 | model={model}")
 
@@ -86,9 +92,27 @@ class LLMService:
             }
 
     def qa_with_context(self, question: str, context: str) -> str:
-        """基于上下文回答问题"""
-        system_prompt = "你是一个知识问答助手。请基于提供的上下文信息回答用户问题。如果上下文不足以回答问题，请如实说明。"
-        prompt = f"上下文信息：\n{context}\n\n问题：{question}"
+        """基于上下文回答问题（RAG核心：将检索结果和问题组装成prompt给LLM）"""
+        system_prompt = """你是一个专业的视频内容问答助手。
+
+你的任务是基于提供的上下文信息，回答用户关于视频内容的问题。
+
+要求：
+1. 仔细阅读上下文，提取与问题相关的所有信息
+2. 用流畅的中文组织回答，结构清晰，包含核心观点和关键细节
+3. 如果上下文包含视频原文，直接引用原文中的具体内容来支撑回答
+4. 回答要详细、完整，不要过于简短
+5. 如果上下文中没有足够信息回答，请如实说明"当前信息不足以回答这个问题"
+6. 不要编造不在上下文中的内容"""
+        prompt = f"""以下是关于某个视频的上下文信息（包含分析摘要和视频原文）：
+
+--- 上下文开始 ---
+{context}
+--- 上下文结束 ---
+
+用户问题：{question}
+
+请基于以上上下文，用中文提供详细的回答。如果上下文中有视频原文，请引用原文中的具体内容来支撑你的回答。"""
 
         try:
             return self._call_llm(prompt, system_prompt)

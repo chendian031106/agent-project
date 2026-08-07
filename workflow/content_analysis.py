@@ -276,9 +276,9 @@ class ContentAnalysisWorkflow:
             return ""
 
         try:
-            from agents.analyzer_agent import AnalyzerAgent
+            from agents.content_processor import ContentProcessorAgent
 
-            agent = AnalyzerAgent()
+            agent = ContentProcessorAgent()
             prompt = (
                 f"请基于以下上下文回答用户问题。\n"
                 f"如果上下文中没有足够信息，请如实告知。\n\n"

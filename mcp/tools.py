@@ -150,25 +150,26 @@ except ImportError:
 
 # ---- 抓取抖音视频 ----
 try:
+    import json
     from tools.douyin_crawler import (
-        download_video,
-        download_video_audio,
         get_video_info,
+        download_video_audio,
     )
 
     def _crawl_video_handler(url: str) -> dict:
-        info = get_video_info(url)
-        video_path = download_video(url)
-        audio_path = download_video_audio(url)
+        # get_video_info 和 download_video_audio 是 @tool 函数，返回 JSON 字符串
+        info_raw = get_video_info(url)
+        audio_raw = download_video_audio(url)
+        info = json.loads(info_raw) if isinstance(info_raw, str) else info_raw
+        audio = json.loads(audio_raw) if isinstance(audio_raw, str) else audio_raw
         return {
             "video_info": info,
-            "video_path": video_path,
-            "audio_path": audio_path,
+            "audio": audio,
         }
 
     register_tool(MCPToolDef(
         name="crawl_douyin_video",
-        description="抓取抖音视频，返回视频信息、本地路径和音频路径",
+        description="获取抖音视频元数据并下载音频（供语音识别使用）",
         handler=_crawl_video_handler,
         input_schema={
             "type": "object",

@@ -1,7 +1,7 @@
 """
 内容分析工具集
 
-提供文本分析所需的 @tool 函数，供 AnalyzerAgent 调用。
+提供文本分析所需的 @tool 函数，供 ContentProcessorAgent 调用。
 所有工具均基于 DeepSeek V4 LLM，返回结构化 JSON 字符串。
 
 工具列表：
@@ -26,13 +26,26 @@ from utils.logger import logger
 
 
 def _get_llm() -> ChatOpenAI:
-    """获取 DeepSeek V4 LLM 实例"""
-    return ChatOpenAI(
-        model="deepseek-chat",
-        api_key=settings.DEEPSEEK_API_KEY,
-        base_url=settings.DEEPSEEK_API_BASE or "https://api.deepseek.com/v1",
-        temperature=0.3,  # 分析任务用低温度，确保稳定性
-        max_tokens=2048,
+    """获取 LLM 实例，优先 DeepSeek，回退到 Qwen"""
+    if settings.DEEPSEEK_API_KEY:
+        return ChatOpenAI(
+            model="deepseek-chat",
+            api_key=settings.DEEPSEEK_API_KEY,
+            base_url=settings.DEEPSEEK_API_BASE or "https://api.deepseek.com/v1",
+            temperature=0.3,
+            max_tokens=2048,
+        )
+    # 回退到阿里云百炼 Qwen
+    if settings.DASHSCOPE_API_KEY:
+        return ChatOpenAI(
+            model="qwen-plus",
+            api_key=settings.DASHSCOPE_API_KEY,
+            base_url=settings.QWEN_BASE_URL,
+            temperature=0.3,
+            max_tokens=2048,
+        )
+    raise ValueError(
+        "未配置任何 LLM API Key（DEEPSEEK_API_KEY 或 DASHSCOPE_API_KEY）"
     )
 
 

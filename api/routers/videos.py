@@ -29,6 +29,19 @@ async def get_videos(
         "page_size": page_size
     }
 
+@router.get("/resolve", response_model=dict)
+async def resolve_video_url(url: str = Query(..., description="抖音视频URL"), db: Session = Depends(get_db)):
+    """根据URL查询视频是否已处理过，返回video_id和标题"""
+    video = db.query(Video).filter(Video.url == url).first()
+    if not video:
+        raise HTTPException(status_code=404, detail="该URL尚未处理")
+    return {
+        "video_id": video.id,
+        "title": video.title or "",
+        "author": video.author or "",
+        "url": video.url,
+    }
+
 @router.get("/{video_id}", response_model=VideoInfo)
 async def get_video(video_id: str, db: Session = Depends(get_db)):
     video = db.query(Video).filter(Video.id == video_id).first()

@@ -2,7 +2,7 @@
 PDF 文档自动生成工具
 
 基于 reportlab 生成专业的分析报告 PDF。
-支持封面、正文、附录的完整文档模板，自动处理中文排版和页码。
+支持正文内容（概览、摘要、情感分析、元数据），自动处理中文排版和页码。
 
 所有对外暴露的方法均使用 @tool 注解，供智能体调用。
 """
@@ -41,6 +41,44 @@ from utils.logger import logger
 # ============ 常量 ============
 
 DEFAULT_OUTPUT_DIR = Path("./data/output")
+
+# 安全 Unicode 范围（reportlab 中文字体能渲染的字符集）
+_SAFE_UNICODE_RANGES = [
+    (0x0020, 0x007E),   # 基本拉丁字母
+    (0x00A0, 0x00FF),   # 拉丁-1 补充
+    (0x2000, 0x206F),   # 通用标点
+    (0x3000, 0x303F),   # CJK 符号和标点
+    (0x4E00, 0x9FFF),   # CJK 统一表意文字（中日韩）
+    (0xFF00, 0xFFEF),   # 半角/全角形式
+    (0xFE30, 0xFE4F),   # CJK 兼容形式
+    (0x2100, 0x214F),   # 类字母符号
+    (0x00B0, 0x00B0),   # 度数 °
+    (0x00D7, 0x00D7),   # 乘号 ×
+    (0x00F7, 0x00F7),   # 除号 ÷
+    (0x2010, 0x2015),   # 连字符/破折号
+    (0x2018, 0x2019),   # 单引号
+    (0x201C, 0x201D),   # 双引号
+    (0x2026, 0x2026),   # 省略号
+    (0x2030, 0x2030),   # 千分号
+    (0x20AC, 0x20AC),   # 欧元符号
+    (0x2122, 0x2122),   # TM 商标
+    (0x25A0, 0x25FF),   # 几何图形
+    (0x2600, 0x26FF),   # 杂项符号
+    (0x2E80, 0x2EFF),   # CJK 部首
+    (0x2F00, 0x2FDF),   # 康熙部首
+    (0x3190, 0x319F),   # 韩文注音
+    (0x31C0, 0x31EF),   # CJK 笔画
+    (0x3200, 0x32FF),   # CJK 带括号的字符
+    (0x3300, 0x33FF),   # CJK 兼容
+    (0x3400, 0x4DBF),   # CJK 扩展 A
+    (0xF900, 0xFAFF),   # CJK 兼容表意文字
+    (0xFE10, 0xFE1F),   # 竖排形式
+    (0xFE50, 0xFE6F),   # 小标点
+    (0xFF01, 0xFF60),   # 全角字符
+]
+
+# 传统中文→简体中文转换器（延迟初始化）
+_OPENCC_CONVERTER = None
 
 # ReportLab 预定义颜色
 COLOR_PRIMARY = HexColor("#1a1a2e")       # 深蓝黑
@@ -91,9 +129,7 @@ class PDFContent(BaseModel):
     sentiment_label: str = Field(default="中性", description="情感标签")
     categories: List[str] = Field(default_factory=list, description="分类标签")
     video_metadata: Dict[str, Any] = Field(default_factory=dict, description="视频元数据")
-    transcript: str = Field(default="", description="完整文本内容（附录）")
-    ocr_text: str = Field(default="", description="OCR 文本（附录）")
-    subtitle_text: str = Field(default="", description="字幕文本（附录）")
+    raw_text: str = Field(default="", description="清洗后的原始文本（附录）")
 
 
 class PDFGenerateInput(BaseModel):
@@ -109,39 +145,24 @@ class PDFGenerateInput(BaseModel):
     sentiment_label: str = Field(default="中性", description="情感标签")
     categories: List[str] = Field(default_factory=list, description="分类")
     video_metadata: Dict[str, Any] = Field(default_factory=dict, description="视频元数据")
-    transcript: str = Field(default="", description="完整转录文本（可选）")
-    ocr_text: str = Field(default="", description="OCR 文本（可选）")
-    subtitle_text: str = Field(default="", description="字幕文本（可选）")
     output_dir: str = Field(default="", description="输出目录（默认 ./data/output）")
+    raw_text: str = Field(default="", description="清洗后的原始文本（附录）")
 
 
 # ============ PDF 模板（基于 BaseDocTemplate 的多页模板） ============
 
 
 class ReportDocTemplate(BaseDocTemplate):
-    """自定义文档模板，支持封面/正文/附录不同页面布局"""
+    """自定义文档模板，纯正文布局（无封面）"""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        self.cover_frame: Optional[Frame] = None
         self.body_frame: Optional[Frame] = None
         super().__init__(*args, **kwargs)
 
     def _setup_pages(self) -> None:
-        """设置页面模板"""
+        """设置页面模板（仅正文）"""
         margin = 2 * cm
         page_w, page_h = pagesizes.A4
-
-        # 封面：居中布局
-        cover_frame = Frame(
-            margin, margin, page_w - 2 * margin, page_h - 2 * margin,
-            id="cover_frame", showBoundary=0,
-        )
-        cover_template = PageTemplate(
-            id="cover",
-            frames=[cover_frame],
-            onPage=self._cover_page_decorator,
-            pagesize=pagesizes.A4,
-        )
 
         # 正文：带页眉页脚
         body_frame = Frame(
@@ -155,23 +176,7 @@ class ReportDocTemplate(BaseDocTemplate):
             pagesize=pagesizes.A4,
         )
 
-        self.addPageTemplates([cover_template, body_template])
-
-    @staticmethod
-    def _cover_page_decorator(canvas: Any, doc: Any) -> None:
-        """封面页装饰"""
-        canvas.saveState()
-        page_w, page_h = pagesizes.A4
-
-        # 顶部色块
-        canvas.setFillColor(COLOR_PRIMARY)
-        canvas.rect(0, page_h - 6 * cm, page_w, 6 * cm, fill=1, stroke=0)
-
-        # 底部色块
-        canvas.setFillColor(COLOR_SECONDARY)
-        canvas.rect(0, 0, page_w, 3 * cm, fill=1, stroke=0)
-
-        canvas.restoreState()
+        self.addPageTemplates([body_template])
 
     @staticmethod
     def _body_page_decorator(canvas: Any, doc: Any) -> None:
@@ -211,7 +216,7 @@ class PDFGenerator:
 
     使用 reportlab 生成专业的分析报告 PDF。
     自动检测系统中文可用字体，解决中文乱码。
-    支持封面、正文、附录的完整文档模板。
+    支持正文（概览/摘要/情感/元数据）的完整文档模板。
     """
 
     def __init__(self) -> None:
@@ -235,6 +240,59 @@ class PDFGenerator:
         )
 
     # ---------- 字体管理 ----------
+
+    @staticmethod
+    def _get_opencc():
+        """获取 OpenCC 繁转简转换器（延迟初始化）"""
+        global _OPENCC_CONVERTER
+        if _OPENCC_CONVERTER is None:
+            try:
+                from opencc import OpenCC
+                _OPENCC_CONVERTER = OpenCC("t2s")
+            except Exception:
+                _OPENCC_CONVERTER = None
+        return _OPENCC_CONVERTER
+
+    @staticmethod
+    def _is_safe_char(c: str) -> bool:
+        """检查字符是否在安全渲染范围内"""
+        code = ord(c)
+        for lo, hi in _SAFE_UNICODE_RANGES:
+            if lo <= code <= hi:
+                return True
+        return False
+
+    def _sanitize_text(self, text: str) -> str:
+        """清理文本：繁体→简体 + 过滤不可渲染字符
+
+        Args:
+            text: 原始文本
+
+        Returns:
+            清理后的文本（仅含中文字体可渲染的字符）
+        """
+        if not text:
+            return ""
+
+        # 1. 繁体转简体
+        converter = self._get_opencc()
+        if converter:
+            try:
+                text = converter.convert(text)
+            except Exception:
+                pass
+
+        # 2. 过滤不可渲染字符（替换为空格）
+        result = []
+        for c in text:
+            if self._is_safe_char(c) or c in ("\n", "\r", "\t"):
+                result.append(c)
+            elif c in ("\u200b", "\u200c", "\u200d", "\ufeff"):
+                continue  # 零宽度字符直接删除
+            else:
+                result.append(" ")  # 不可渲染的字符替换为空格
+
+        return "".join(result)
 
     def _setup_chinese_font(self) -> None:
         """检测并注册中文字体"""
@@ -315,33 +373,6 @@ class PDFGenerator:
         )
 
         return {
-            "cover_title": ParagraphStyle(
-                "cover_title",
-                fontName=self._pick_font(bold=True),
-                fontSize=28,
-                leading=38,
-                textColor=white,
-                alignment=TA_CENTER,
-                spaceAfter=12,
-            ),
-            "cover_subtitle": ParagraphStyle(
-                "cover_subtitle",
-                fontName=self._pick_font(),
-                fontSize=14,
-                leading=22,
-                textColor=HexColor("#cbd5e1"),
-                alignment=TA_CENTER,
-                spaceAfter=40,
-            ),
-            "cover_info": ParagraphStyle(
-                "cover_info",
-                fontName=self._pick_font(),
-                fontSize=11,
-                leading=18,
-                textColor=COLOR_TEXT_MEDIUM,
-                alignment=TA_CENTER,
-                spaceAfter=4,
-            ),
             "h1": ParagraphStyle(
                 "h1",
                 fontName=self._pick_font(bold=True),
@@ -418,36 +449,6 @@ class PDFGenerator:
         }
 
     # ---------- 文档构建 ----------
-
-    def _build_cover_story(self, content: PDFContent) -> List[Any]:
-        """构建封面内容"""
-        story: List[Any] = []
-
-        # 空行将标题推到中部
-        story.append(Spacer(1, 8 * cm))
-
-        # 标题
-        story.append(Paragraph(content.subject, self.styles["cover_title"]))
-
-        # 副标题 / 具体标题
-        if content.title and content.title != content.subject:
-            story.append(Paragraph(content.title, self.styles["cover_subtitle"]))
-
-        story.append(Spacer(1, 3 * cm))
-
-        # 元信息
-        if content.author:
-            story.append(Paragraph(f"博主：{content.author}", self.styles["cover_info"]))
-        if content.publish_time:
-            story.append(Paragraph(f"发布时间：{content.publish_time}", self.styles["cover_info"]))
-        story.append(Paragraph(f"生成日期：{datetime.now().strftime('%Y-%m-%d %H:%M')}", self.styles["cover_info"]))
-
-        if content.keywords:
-            kw_text = " | ".join(content.keywords[:8])
-            story.append(Spacer(1, 1.5 * cm))
-            story.append(Paragraph(f"关键词：{kw_text}", self.styles["cover_info"]))
-
-        return story
 
     def _build_body_story(self, content: PDFContent) -> List[Any]:
         """构建正文内容"""
@@ -535,27 +536,37 @@ class PDFGenerator:
             story.append(Paragraph("四、视频元数据", self.styles["h1"]))
             story.extend(self._build_metadata_table(content.video_metadata))
 
-        # ---------- 第五章：附录 ----------
-        appendix_texts = []
-        if content.transcript:
-            appendix_texts.append(("完整转录文本", content.transcript))
-        if content.subtitle_text:
-            appendix_texts.append(("字幕文本", content.subtitle_text))
-        if content.ocr_text:
-            appendix_texts.append(("OCR 文本", content.ocr_text))
-
-        if appendix_texts:
-            story.append(NextPageTemplate("body"))
+        # ---------- 附录：原始文本 ----------
+        if content.raw_text:
             story.append(PageBreak())
-            story.append(Paragraph("五、附录", self.styles["h1"]))
+            story.append(Paragraph("附录：视频内容原文", self.styles["h1"]))
+            story.append(Paragraph(
+                "以下为从视频语音/字幕中提取并清洗后的文本内容，供详细参考。",
+                self.styles["caption"],
+            ))
+            story.append(Spacer(1, 0.3 * cm))
 
-            for section_title, section_content in appendix_texts:
-                story.append(Paragraph(section_title, self.styles["h2"]))
-                # 截断过长内容（最多3000字）
-                display_text = section_content[:3000]
-                if len(section_content) > 3000:
-                    display_text += "\n\n...（内容过长，已截断）"
-                story.append(Paragraph(display_text.replace("\n", "<br/>"), self.styles["body"]))
+            # 将长文本按段落切分，每段作为一个 Paragraph
+            raw_text = content.raw_text.strip()
+            # 先按换行分段，再按句号做二次切分，避免段落过长
+            paragraphs = []
+            for line in raw_text.split("\n"):
+                line = line.strip()
+                if not line:
+                    continue
+                # 如果一个段落太长，按句号切分
+                if len(line) > 300:
+                    sentences = re.split(r"(?<=[。！？；])", line)
+                    for s in sentences:
+                        s = s.strip()
+                        if s:
+                            paragraphs.append(s)
+                else:
+                    paragraphs.append(line)
+
+            for para in paragraphs:
+                story.append(Paragraph(para, self.styles["body"]))
+                story.append(Spacer(1, 0.15 * cm))
 
         return story
 
@@ -623,11 +634,14 @@ class PDFGenerator:
         story.append(bar_table)
         return story
 
-    @staticmethod
-    def _build_metadata_table(metadata: Dict[str, Any]) -> List[Any]:
+    def _build_metadata_table(self, metadata: Dict[str, Any]) -> List[Any]:
         """构建视频元数据表格"""
         from reportlab.platypus import Table, TableStyle
         from reportlab.lib.colors import HexColor
+
+        # 使用中文字体（有中文时），回退到 Helvetica
+        cn_font = self._cn_font_name or "Helvetica"
+        cn_font_bold = self._cn_font_name_bold or "Helvetica-Bold"
 
         # 映射显示名称
         key_labels = {
@@ -662,8 +676,8 @@ class PDFGenerator:
         col_widths = [4.5 * cm, 10 * cm]
         md_table = Table(rows, colWidths=col_widths, repeatRows=1)
         md_table.setStyle(TableStyle([
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
+            ("FONTNAME", (0, 0), (-1, 0), cn_font_bold),
+            ("FONTNAME", (0, 1), (-1, -1), cn_font),
             ("FONTSIZE", (0, 0), (-1, -1), 9),
             ("BACKGROUND", (0, 0), (-1, 0), COLOR_ACCENT),
             ("TEXTCOLOR", (0, 0), (-1, 0), white),
@@ -697,17 +711,33 @@ class PDFGenerator:
         output_dir = output_dir or self.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        # 文件名：{博主名}-{视频标题}-{发布时间}.pdf
+        # 文件名：{博主名}-{视频标题}-{发布时间}-{时间戳}.pdf
         safe_author = self._sanitize_filename(content.author or "未知博主")
         safe_title = self._sanitize_filename(content.title or "分析报告")
         safe_time = self._sanitize_filename(content.publish_time or datetime.now().strftime("%Y%m%d"))
-        filename = f"{safe_author}-{safe_title}-{safe_time}.pdf"
+        timestamp = datetime.now().strftime("%H%M%S")
+        filename = f"{safe_author}-{safe_title}-{safe_time}-{timestamp}.pdf"
         filepath = output_dir / filename
 
         logger.info(f"[PDF] 开始生成: {filepath}")
 
         try:
-            # 使用自定义模板
+            # 清理所有文本内容（繁体→简体 + 过滤不可渲染字符）
+            content = PDFContent(
+                title=self._sanitize_text(content.title),
+                subject=self._sanitize_text(content.subject),
+                author=self._sanitize_text(content.author),
+                publish_time=self._sanitize_text(content.publish_time),
+                summary=self._sanitize_text(content.summary),
+                keywords=[self._sanitize_text(k) for k in content.keywords if k],
+                entities=[{k: self._sanitize_text(str(v)) for k, v in e.items()} for e in content.entities],
+                sentiment=content.sentiment,
+                sentiment_label=self._sanitize_text(content.sentiment_label),
+                categories=[self._sanitize_text(c) for c in content.categories if c],
+                video_metadata=content.video_metadata,
+            )
+
+            # 直接使用正文模板（无封面）
             doc = ReportDocTemplate(
                 str(filepath),
                 pagesize=pagesizes.A4,
@@ -719,11 +749,8 @@ class PDFGenerator:
             )
             doc._setup_pages()
 
-            # 构建内容
+            # 构建内容（无封面）
             story: List[Any] = []
-            story.extend(self._build_cover_story(content))
-            story.append(NextPageTemplate("body"))
-            story.append(PageBreak())
             story.extend(self._build_body_story(content))
 
             doc.build(story)
@@ -763,6 +790,24 @@ class PDFGenerator:
         logger.info(f"[PDF] 开始生成批量报告: {filepath} ({len(contents)} 个视频)")
 
         try:
+            # 清理所有内容
+            sanitized = []
+            for c in contents:
+                sanitized.append(PDFContent(
+                    title=self._sanitize_text(c.title),
+                    subject=self._sanitize_text(c.subject),
+                    author=self._sanitize_text(c.author),
+                    publish_time=self._sanitize_text(c.publish_time),
+                    summary=self._sanitize_text(c.summary),
+                    keywords=[self._sanitize_text(k) for k in c.keywords if k],
+                    entities=[{k: self._sanitize_text(str(v)) for k, v in e.items()} for e in c.entities],
+                    sentiment=c.sentiment,
+                    sentiment_label=self._sanitize_text(c.sentiment_label),
+                    categories=[self._sanitize_text(ca) for ca in c.categories if ca],
+                    video_metadata=c.video_metadata,
+                ))
+            contents = sanitized
+
             doc = ReportDocTemplate(
                 str(filepath),
                 pagesize=pagesizes.A4,
@@ -775,21 +820,7 @@ class PDFGenerator:
             doc._setup_pages()
 
             story: List[Any] = []
-            # 总封面
-            combined = PDFContent(
-                title=batch_title,
-                subject=batch_title,
-                author="",
-                publish_time="",
-                summary=f"共包含 {len(contents)} 个视频的分析报告",
-            )
-            story.extend(self._build_cover_story(combined))
-
             for idx, content in enumerate(contents):
-                story.append(NextPageTemplate("body"))
-                story.append(PageBreak())
-
-                # 每个视频作为一个独立章节
                 story.append(Paragraph(f"视频 {idx + 1}: {content.title or '无标题'}", self.styles["h1"]))
                 story.extend(self._build_body_story(content))
 
@@ -840,16 +871,22 @@ class PDFGenerator:
 
     @staticmethod
     def _sanitize_filename(name: str) -> str:
-        """清理文件名中非法字符"""
+        """清理文件名：去除#标签和非法字符，保持简短清晰"""
         if not name:
             return "unnamed"
+        # 去除 #标签（如 #智能体 #Agent #面试题）
+        cleaned = re.sub(r"#\S+", "", name)
         # 替换文件系统非法字符
-        sanitized = re.sub(r'[<>:"/\\|?*]', "_", name)
+        sanitized = re.sub(r'[<>:"/\\|?*]', "_", cleaned)
         sanitized = re.sub(r"\s+", "_", sanitized)
+        # 去除首尾的 _、-、.
+        sanitized = sanitized.strip("_.- ")
+        # 压缩连续的 _ 和 -
+        sanitized = re.sub(r"[_-]{2,}", "_", sanitized)
         # 限制长度
-        if len(sanitized) > 80:
-            sanitized = sanitized[:80]
-        return sanitized.strip("._ ")
+        if len(sanitized) > 60:
+            sanitized = sanitized[:60]
+        return sanitized.strip("._- ") if sanitized else "unnamed"
 
 
 # ============ LangChain @tool 工具函数 ============
@@ -877,18 +914,16 @@ def generate_pdf_report(
     sentiment_label: str = "中性",
     categories: List[str] = None,
     video_metadata: Dict[str, Any] = None,
-    transcript: str = "",
-    ocr_text: str = "",
-    subtitle_text: str = "",
     output_dir: str = "",
+    raw_text: str = "",
 ) -> str:
     """生成抖音视频分析报告的 PDF 文档。
 
-    生成包含封面、内容概览、摘要、情感分析、视频元数据和附录的专业报告。
+    生成包含内容概览、摘要、情感分析、视频元数据及原始文本附录的专业报告。
 
     Args:
         title: 报告标题
-        subject: 报告主题（封面大字）
+        subject: 报告主题
         author: 博主名称
         summary: 内容摘要文本
         keywords: 关键词列表，如 ["美食", "教程"]
@@ -897,10 +932,8 @@ def generate_pdf_report(
         sentiment_label: 情感标签，如 "正面"、"负面"、"中性"
         categories: 分类标签列表
         video_metadata: 视频元数据字典
-        transcript: 完整转录文本（可选，会放入附录）
-        ocr_text: OCR 识别文本（可选，会放入附录）
-        subtitle_text: 字幕文本（可选，会放入附录）
         output_dir: 输出目录路径（可选，默认 ./data/output）
+        raw_text: 清洗后的原始文本，将作为附录加入PDF
 
     Returns:
         JSON字符串，格式: {"success": bool, "file_path": str, "error": str|null}
@@ -930,14 +963,12 @@ def generate_pdf_report(
             sentiment_label=sentiment_label,
             categories=categories,
             video_metadata=video_metadata,
-            transcript=transcript,
-            ocr_text=ocr_text,
-            subtitle_text=subtitle_text,
+            raw_text=raw_text,
         )
 
         filepath = pg.generate_pdf_impl(content, output_dir=out_path)
 
-        return _json_result(True, filepath=filepath)
+        return _json_result(True, file_path=filepath)
 
     except Exception as e:
         logger.error(f"[tool:generate_pdf_report] 执行失败: {type(e).__name__}: {e}")
@@ -981,14 +1012,11 @@ def generate_batch_pdf_report(
                 sentiment_label=r.get("sentiment_label", "中性"),
                 categories=r.get("categories", []),
                 video_metadata=vm,
-                transcript=r.get("transcript", ""),
-                ocr_text=r.get("ocr_text", ""),
-                subtitle_text=r.get("subtitle_text", ""),
             ))
 
         filepath = pg.generate_batch_pdf_impl(contents, batch_title, output_dir=out_path)
 
-        return _json_result(True, filepath=filepath, count=len(contents))
+        return _json_result(True, file_path=filepath, count=len(contents))
 
     except Exception as e:
         logger.error(f"[tool:generate_batch_pdf_report] 执行失败: {type(e).__name__}: {e}")
