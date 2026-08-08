@@ -47,7 +47,7 @@
        ▼          ▼          ▼
    ┌─────────────────────────────────────────────────────────┐
    │                    基础设施 Infrastructure                │
-   │   PostgreSQL(pgvector) │ Redis │ LLM(DashScope) │ yt-dlp │
+   │   PostgreSQL(pgvector) │ Redis │ LLM(DashScope) │ Playwright │
    └─────────────────────────────────────────────────────────┘
 ```
 
@@ -65,7 +65,7 @@
 | 嵌入模型 | text-embedding-v4 (DashScope) |
 | 数据库 | PostgreSQL + pgvector |
 | 缓存 | Redis / 内存 LRU 缓存 |
-| 视频下载 | yt-dlp |
+| 浏览器自动化 | Playwright |
 | PDF 生成 | ReportLab |
 | 协议 | JSON-RPC 2.0 (MCP) |
 
@@ -171,8 +171,7 @@ douyin-crew/
 ├── agents/                    # 智能体定义
 │   ├── base.py               # 基础智能体类
 │   ├── crawler_agent.py      # 爬虫智能体
-│   ├── analyzer_agent.py     # 分析智能体
-│   ├── extractor_agent.py    # 信息提取智能体
+│   ├── content_processor.py  # 内容处理智能体（提取+分析）
 │   ├── generator_agent.py    # 报告生成智能体
 │   └── rag_agent.py          # RAG 问答智能体
 ├── api/                       # FastAPI 服务层

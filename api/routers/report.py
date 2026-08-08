@@ -78,7 +78,7 @@ async def generate_report(
         agent = _get_agent()
         result = agent.run(
             url=req.url,
-            douyin_id=req.keyword,
+            keyword=req.keyword,
             request_id=rid,
         )
 
@@ -115,7 +115,7 @@ async def stream_report(
     async def event_generator():
         async for event in agent.stream_run(
             url=url,
-            douyin_id=keyword,
+            keyword=keyword,
             request_id=rid,
         ):
             # 检查客户端是否断开
@@ -158,7 +158,7 @@ async def generate_report_get(
         agent = _get_agent()
         result = agent.run(
             url=url,
-            douyin_id=keyword,
+            keyword=keyword,
             request_id=rid,
         )
         return _success(data=result, request_id=rid)

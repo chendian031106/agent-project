@@ -98,17 +98,17 @@ def _decide_route(confidence: float, intent: str) -> str:
 # ---- 执行节点 ----
 
 def _execute_crawl(state: IntentState) -> dict:
-    """执行爬虫任务"""
+    """执行爬虫任务：根据视频 URL 下载音频"""
     entities = state.get("entities", {})
-    douyin_id = entities.get("douyin_id", state.get("user_input", ""))
-    logger.info(f"[IntentRouter] 执行爬虫 | douyin_id={douyin_id}")
+    video_url = entities.get("url", state.get("user_input", ""))
+    logger.info(f"[IntentRouter] 执行爬虫 | url={video_url[:80]}")
 
-    from tools.douyin_crawler import crawl_videos
+    from tools.douyin_crawler import download_video_audio
 
     success, result = safe_call(
-        crawl_videos.invoke,
-        args=({"douyin_id": douyin_id, "count": 5},),
-        fallback={"success": False, "data": [], "error": "爬虫服务降级"},
+        download_video_audio.invoke,
+        args=({"video_url": video_url},),
+        fallback={"success": False, "audio_path": "", "error": "爬虫服务降级"},
         breaker_name="crawler",
         log_prefix="IntentRouter.crawl",
     )
@@ -118,44 +118,60 @@ def _execute_crawl(state: IntentState) -> dict:
             "type": "crawl_result",
             "success": success,
             "data": result,
-            "message": "爬虫任务完成" if success else "爬虫服务暂时不可用，已降级",
+            "message": "视频音频提取完成" if success else "爬虫服务暂时不可用，已降级",
         },
         "degraded": not success,
     }
 
 
 def _execute_rag(state: IntentState) -> dict:
-    """执行知识库检索问答"""
+    """执行知识库检索问答（带答案溯源）
+
+    使用 rag_agent（LangChain Agent）进行检索并生成带有来源引用的回答。
+    """
     entities = state.get("entities", {})
     keyword = entities.get("keyword", state.get("user_input", ""))
     logger.info(f"[IntentRouter] 执行 RAG 检索 | keyword={keyword}")
 
-    from tools.rag_engine import search_knowledge
+    from agents.rag_agent import rag_agent
 
     success, result = safe_call(
-        search_knowledge,
+        rag_agent.invoke,
+        args=({"input": keyword},),
         fallback={
             "success": False,
-            "results": [],
-            "fallback_answer": f"知识库暂时无法检索「{keyword}」相关内容。",
+            "data": [],
+            "answer": f"知识库暂时无法检索「{keyword}」相关内容。",
         },
         breaker_name="rag_engine",
         log_prefix="IntentRouter.rag",
-        query=keyword,
-        top_k=5,
     )
 
-    if success and isinstance(result, list) and len(result) > 0:
-        contents = [r.get("content", "") for r in result if isinstance(r, dict)]
-        answer = "\n\n".join(contents) if contents else "未找到相关内容。"
+    if success and isinstance(result, dict):
+        # AgentExecutor 返回格式：{input, output, intermediate_steps, ...}
+        answer = result.get("output", "知识库检索完成，但未生成有效回答。")
+
+        # 从 intermediate_steps 中提取原始搜索结果
+        search_data = []
+        steps = result.get("intermediate_steps", [])
+        for step in steps:
+            action, observation = step[0], step[1]
+            if hasattr(action, "tool") and action.tool == "search_knowledge":
+                try:
+                    parsed = json.loads(observation) if isinstance(observation, str) else observation
+                    if isinstance(parsed, dict) and parsed.get("success"):
+                        search_data = parsed.get("data", [])
+                except (json.JSONDecodeError, TypeError, AttributeError):
+                    pass
     else:
-        answer = result.get("fallback_answer", "知识库检索服务暂时不可用。") if isinstance(result, dict) else "检索失败。"
+        answer = result.get("answer", "知识库检索服务暂时不可用。") if isinstance(result, dict) else "检索失败。"
+        search_data = []
 
     return {
         "result": {
             "type": "rag_result",
             "success": success,
-            "data": result,
+            "data": search_data,
             "answer": answer,
             "message": "知识库检索完成" if success else "知识库服务暂时不可用，已降级",
         },
@@ -166,13 +182,12 @@ def _execute_rag(state: IntentState) -> dict:
 def _execute_report(state: IntentState) -> dict:
     """执行研报生成"""
     entities = state.get("entities", {})
-    douyin_id = entities.get("douyin_id", "")
     keyword = entities.get("keyword", state.get("user_input", ""))
-    logger.info(f"[IntentRouter] 执行研报生成 | douyin_id={douyin_id} | keyword={keyword}")
+    logger.info(f"[IntentRouter] 执行研报生成 | keyword={keyword}")
 
     try:
         agent = ReportAgent()
-        result = agent.run(douyin_id=douyin_id or keyword, request_id=state.get("request_id", ""))
+        result = agent.run(keyword=keyword, request_id=state.get("request_id", ""))
         return {
             "result": {
                 "type": "report_result",

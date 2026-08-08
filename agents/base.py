@@ -24,7 +24,7 @@ from langchain_core.tools import BaseTool
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
-from utils.config import settings, get_chat_model, get_lightweight_model
+from utils.config import settings, get_chat_model, get_rag_model
 from utils.logger import logger
 from utils.redis_client import RedisClient
 
@@ -85,7 +85,7 @@ _DEFAULT_DEEPSEEK_CONFIG = LLMConfig(
 
 _DEFAULT_QWEN_CONFIG = LLMConfig(
     provider="qwen",
-    model="qwen-plus",
+    model="qwen-flash",
     api_key=settings.DASHSCOPE_API_KEY,
     api_base="https://dashscope.aliyuncs.com/compatible-mode/v1",
 )
@@ -97,11 +97,10 @@ def _create_llm(
 ) -> ChatOpenAI:
     """创建 LLM 实例
 
-    委托给 utils.config 的 get_chat_model / get_lightweight_model，
-    优先使用 DeepSeek V4，若无 API Key 则回退到阿里云百炼 Qwen。
+    委托给 utils.config 的 get_chat_model / get_rag_model。
     """
     if lightweight and settings.DASHSCOPE_API_KEY:
-        return get_lightweight_model()
+        return get_rag_model()
 
     if config is not None:
         logger.info(

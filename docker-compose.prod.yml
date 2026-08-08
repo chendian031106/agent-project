@@ -1,0 +1,68 @@
+# ============================================================
+# 生产部署编排（搭配 GitHub Actions CD 工作流使用）
+# 镜像默认使用 :latest；如需按提交精确回滚，将下方 image 改为
+#   ghcr.io/<owner>/<repo>:sha-<commit短哈希>
+# 服务器上需存在 .env 文件（与项目根目录一致），用于注入配置。
+# ============================================================
+services:
+  app:
+    image: ghcr.io/chendian031106/agent-project:latest
+    container_name: douyin-crew-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["python", "run_api.py"]
+
+  ui:
+    image: ghcr.io/chendian031106/agent-project:latest
+    container_name: douyin-crew-ui
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8501:8501"
+    depends_on:
+      - app
+    command:
+      - "streamlit"
+      - "run"
+      - "ui/main.py"
+      - "--server.port=8501"
+      - "--server.address=0.0.0.0"
+
+  postgres:
+    image: ankane/pgvector:latest
+    container_name: douyin-crew-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_DB: ${POSTGRES_DB:-douyin_crew}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-admin} -d ${POSTGRES_DB:-douyin_crew}"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  redis:
+    image: redis:latest
+    container_name: douyin-crew-redis
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  postgres_data:
+  redis_data:

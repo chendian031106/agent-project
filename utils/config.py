@@ -5,19 +5,23 @@ from pathlib import Path
 class Settings(BaseSettings):
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
-    POSTGRES_USER: str = "admin"
-    POSTGRES_PASSWORD: str = "password"
+    POSTGRES_USER: str = "postgres"
+    POSTGRES_PASSWORD: str = "postgres"
     POSTGRES_DB: str = "douyin_crew"
 
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6379
     REDIS_PASSWORD: str = ""
 
+    # DeepSeek
+    DEEPSEEK_API_KEY: str = ""
+    DEEPSEEK_API_BASE: str = "https://api.deepseek.com"
+
     # DashScope / 阿里云百炼
     DASHSCOPE_API_KEY: str = ""
     QWEN_API_KEY: str = ""
     QWEN_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-    QWEN_MODEL: str = "qwen-plus"
+    QWEN_MODEL: str = "qwen-flash"
     QWEN_LONG_MODEL: str = "qwen-long"
 
     # LangSmith 监控
@@ -51,43 +55,36 @@ if not settings.DASHSCOPE_API_KEY and settings.QWEN_API_KEY:
 
 
 def get_chat_model():
-    """获取聊天模型实例（优先 DeepSeek，回退 DashScope ChatOpenAI）"""
+    """获取标准聊天模型（qwen-flash，测试阶段使用，性价比高）"""
     from langchain_openai import ChatOpenAI
 
-    if settings.DEEPSEEK_API_KEY:
-        return ChatOpenAI(
-            model="deepseek-chat",
-            api_key=settings.DEEPSEEK_API_KEY,
-            base_url=settings.DEEPSEEK_API_BASE,
-            temperature=0,
-        )
     if settings.DASHSCOPE_API_KEY:
         return ChatOpenAI(
-            model="qwen-plus",
+            model="qwen-flash",
             api_key=settings.DASHSCOPE_API_KEY,
             base_url=settings.QWEN_BASE_URL,
             temperature=0,
         )
     raise ValueError(
-        "未配置任何 LLM API Key，请在 .env 中设置 DEEPSEEK_API_KEY 或 QWEN_API_KEY"
+        "未配置 DASHSCOPE_API_KEY，请在 .env 中设置"
     )
 
 
-def get_lightweight_model():
-    """获取轻量级聊天模型（qwen-turbo，成本低、速度快）
+def get_rag_model():
+    """获取 RAG 检索问答模型（qwen3.5-flash，适合检索+推理的复合任务）
 
-    用于爬取、提取、RAG 等不需要强推理能力的智能体。
+    rag_agent 需要较强的推理能力来理解用户问题并整合检索结果，
+    因此使用 qwen3.5-flash 而非最轻量模型。
     """
     from langchain_openai import ChatOpenAI
 
     if settings.DASHSCOPE_API_KEY:
         return ChatOpenAI(
-            model="qwen-turbo",
+            model="qwen3.5-flash",
             api_key=settings.DASHSCOPE_API_KEY,
             base_url=settings.QWEN_BASE_URL,
             temperature=0,
         )
-    # 没有 DashScope Key 时回退到标准模型
     return get_chat_model()
 
 

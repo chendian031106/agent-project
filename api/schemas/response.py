@@ -1,5 +1,5 @@
 from pydantic import BaseModel, HttpUrl
-from typing import Optional, List, Dict
+from typing import Optional, List, Dict, Any
 from datetime import datetime
 
 class VideoInfo(BaseModel):
@@ -17,9 +17,9 @@ class VideoInfo(BaseModel):
     status: str
 
 class ContentExtract(BaseModel):
-    audio_text: Optional[str]
-    ocr_text: Optional[str]
-    subtitle_text: Optional[str]
+    audio_text: Optional[str] = None
+    ocr_text: Optional[str] = None
+    subtitle_text: Optional[str] = None
 
 class AnalysisResult(BaseModel):
     video_id: str
@@ -32,7 +32,7 @@ class AnalysisResult(BaseModel):
 
 class QueryResult(BaseModel):
     answer: str
-    sources: List[Dict[str, str]]
+    sources: List[Dict[str, Any]]
     confidence: float
 
 class PDFResponse(BaseModel):

@@ -48,9 +48,7 @@ class TestPDFContent(unittest.TestCase):
         self.assertEqual(content.sentiment_label, "中性")
         self.assertEqual(content.categories, [])
         self.assertEqual(content.video_metadata, {})
-        self.assertEqual(content.transcript, "")
-        self.assertEqual(content.ocr_text, "")
-        self.assertEqual(content.subtitle_text, "")
+        self.assertEqual(content.raw_text, "")
 
     def test_full_construction(self):
         """测试完整构造"""
@@ -66,9 +64,7 @@ class TestPDFContent(unittest.TestCase):
             sentiment_label="正面",
             categories=["科技", "教育"],
             video_metadata={"video_id": "123", "like_count": 1000},
-            transcript="完整文本内容",
-            ocr_text="OCR 结果",
-            subtitle_text="字幕结果",
+            raw_text="完整文本内容",
         )
         self.assertEqual(content.title, "测试报告")
         self.assertEqual(content.author, "测试博主")
@@ -159,23 +155,23 @@ class TestHasChinese(unittest.TestCase):
 
     def test_pure_english(self):
         """测试纯英文"""
-        self.assertFalse(PDFGenerator._has_cn.__func__(PDFGenerator, "Hello World"))
+        self.assertFalse(self.pg._has_cn("Hello World"))
 
     def test_pure_chinese(self):
         """测试纯中文"""
-        self.assertTrue(PDFGenerator._has_cn.__func__(PDFGenerator, "你好世界"))
+        self.assertTrue(self.pg._has_cn("你好世界"))
 
     def test_mixed(self):
         """测试中英混合"""
-        self.assertTrue(PDFGenerator._has_cn.__func__(PDFGenerator, "Hello 世界"))
+        self.assertTrue(self.pg._has_cn("Hello 世界"))
 
     def test_empty(self):
         """测试空字符串"""
-        self.assertFalse(PDFGenerator._has_cn.__func__(PDFGenerator, ""))
+        self.assertFalse(self.pg._has_cn(""))
 
     def test_numbers_and_symbols(self):
         """测试数字和符号"""
-        self.assertFalse(PDFGenerator._has_cn.__func__(PDFGenerator, "12345!@#$%"))
+        self.assertFalse(self.pg._has_cn("12345!@#$%"))
 
 
 class TestFindBoldVariant(unittest.TestCase):
@@ -257,9 +253,7 @@ class TestPDFGenerate(unittest.TestCase):
             subject="测试主题",
             author="作者",
             summary="测试摘要",
-            transcript="这是完整的转录文本，用于附录展示。\n包含多行内容。\n第三行文本。",
-            ocr_text="OCR 识别结果文本",
-            subtitle_text="字幕文本内容",
+            raw_text="这是完整的转录文本，用于附录展示。\n包含多行内容。\n第三行文本。",
         )
 
         try:
@@ -357,7 +351,7 @@ class TestToolFunctions(unittest.TestCase):
         import tools.pdf_generator as pdf_module
         pdf_module._pdf_singleton = pg
 
-        result_str = generate_pdf_report(
+        result_str = generate_pdf_report.func(
             title="测试报告",
             subject="测试主题",
             author="博主",
@@ -380,7 +374,7 @@ class TestToolFunctions(unittest.TestCase):
         import tools.pdf_generator as pdf_module
         pdf_module._pdf_singleton = pg
 
-        result_str = generate_pdf_report(
+        result_str = generate_pdf_report.func(
             title="测试",
             subject="测试",
             summary="摘要",
@@ -399,7 +393,7 @@ class TestToolFunctions(unittest.TestCase):
         import tools.pdf_generator as pdf_module
         pdf_module._pdf_singleton = pg
 
-        result_str = generate_pdf_report(
+        result_str = generate_pdf_report.func(
             title="测试",
             subject="测试",
             summary="摘要",
@@ -424,7 +418,7 @@ class TestToolFunctions(unittest.TestCase):
             {"title": "视频2", "subject": "分析2", "author": "博主B", "summary": "摘要2", "keywords": ["测试"]},
         ]
 
-        result_str = generate_batch_pdf_report(reports=reports, batch_title="批量报告")
+        result_str = generate_batch_pdf_report.func(reports=reports, batch_title="批量报告")
         result = json.loads(result_str)
 
         self.assertTrue(result["success"])
@@ -440,7 +434,7 @@ class TestToolFunctions(unittest.TestCase):
         import tools.pdf_generator as pdf_module
         pdf_module._pdf_singleton = pg
 
-        result_str = generate_batch_pdf_report(reports=[], batch_title="空报告")
+        result_str = generate_batch_pdf_report.func(reports=[], batch_title="空报告")
         result = json.loads(result_str)
 
         self.assertTrue(result["success"])
@@ -454,7 +448,7 @@ class TestToolFunctions(unittest.TestCase):
         import tools.pdf_generator as pdf_module
         pdf_module._pdf_singleton = pg
 
-        result_str = generate_batch_pdf_report(
+        result_str = generate_batch_pdf_report.func(
             reports=[{"title": "t1", "subject": "s1", "summary": "s"}],
             batch_title="失败报告",
         )
@@ -472,7 +466,7 @@ class TestToolFunctions(unittest.TestCase):
         import tools.pdf_generator as pdf_module
         pdf_module._pdf_singleton = pg
 
-        result_str = generate_pdf_report(
+        result_str = generate_pdf_report.func(
             title="实体测试",
             subject="实体测试",
             summary="测试",
@@ -501,13 +495,13 @@ class TestToolFunctions(unittest.TestCase):
         pdf_module._pdf_singleton = mock_pg
 
         # 调用 generate_pdf_report
-        r1 = generate_pdf_report(title="t", subject="s", summary="s")
+        r1 = generate_pdf_report.func(title="t", subject="s", summary="s")
         r1_data = json.loads(r1)
         self.assertFalse(r1_data["success"])
         self.assertIsNotNone(r1_data["error"])
 
         # 调用 generate_batch_pdf_report
-        r2 = generate_batch_pdf_report(reports=[{"title": "t", "subject": "s", "summary": "s"}])
+        r2 = generate_batch_pdf_report.func(reports=[{"title": "t", "subject": "s", "summary": "s"}])
         r2_data = json.loads(r2)
         self.assertFalse(r2_data["success"])
         self.assertIsNotNone(r2_data["error"])

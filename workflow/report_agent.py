@@ -116,9 +116,9 @@ class ReportAgent:
 
     用法:
         agent = ReportAgent()
-        result = agent.run(douyin_id="kon898")
+        result = agent.run(url="https://www.douyin.com/video/123456")
         # 或
-        async for event in agent.stream_run(douyin_id="kon898"):
+        async for event in agent.stream_run(url="https://www.douyin.com/video/123456"):
             print(event.to_sse())
     """
 
@@ -146,8 +146,7 @@ class ReportAgent:
         """构建 StateGraph，复用 video_processing.py 中的节点函数"""
         from workflow.video_processing import (
             _download_video,
-            _extract_audio,
-            _extract_ocr,
+            _extract_content,
             _analyze_content,
             _generate_report,
             _process_pdf,
@@ -158,8 +157,7 @@ class ReportAgent:
 
         # 注册节点（包裹回调）
         workflow.add_node("crawler", _wrap_node(_download_video, "crawler", self._emit))
-        workflow.add_node("extract_audio", _wrap_node(_extract_audio, "extract_audio", self._emit))
-        workflow.add_node("extract_ocr", _wrap_node(_extract_ocr, "extract_ocr", self._emit))
+        workflow.add_node("extract", _wrap_node(_extract_content, "extract", self._emit))
         workflow.add_node("analyze", _wrap_node(_analyze_content, "analyze", self._emit))
         workflow.add_node("generate", _wrap_node(_generate_report, "generate", self._emit))
         workflow.add_node("process_pdf", _wrap_node(_process_pdf, "process_pdf", self._emit))
@@ -168,19 +166,16 @@ class ReportAgent:
         # START → crawler
         workflow.add_edge(START, "crawler")
 
-        # 条件边：crawler → 有数据 → extract_audio，无数据 → END
+        # 条件边：crawler → 有数据 → extract，无数据 → END
         workflow.add_conditional_edges(
             "crawler",
             self._route_after_crawler,
-            {"extract_audio": "extract_audio", "no_data": END, "end": END},
+            {"extract": "extract", "no_data": END, "end": END},
         )
 
-        # extract_audio → extract_ocr
-        workflow.add_edge("extract_audio", "extract_ocr")
-
-        # 条件边：extract_ocr → analyze / END
+        # 条件边：extract → analyze / END
         workflow.add_conditional_edges(
-            "extract_ocr",
+            "extract",
             self._route_after_extract,
             {"analyze": "analyze", "end": END},
         )
@@ -216,7 +211,7 @@ class ReportAgent:
     @staticmethod
     def _route_after_crawler(state: VideoProcessingState) -> str:
         """爬虫后路由：
-        - 有数据 → extract_audio
+        - 有数据 → extract
         - 无数据 → no_data（提前结束并返回提示）
         - 出错 → end
         """
@@ -224,15 +219,13 @@ class ReportAgent:
             logger.warning(f"[ReportAgent] 爬虫失败: {state['download_error']}")
             return "no_data" if "未获取到视频数据" in (state.get("download_error") or "") else "end"
         if state.get("video_info") and state.get("video_path"):
-            return "extract_audio"
+            return "extract"
         logger.warning("[ReportAgent] 爬虫未返回数据")
         return "no_data"
 
     @staticmethod
     def _route_after_extract(state: VideoProcessingState) -> str:
-        if state.get("extract_error"):
-            if state.get("audio_text") or state.get("ocr_text"):
-                return "analyze"
+        if state.get("extract_error") and not state.get("audio_text"):
             return "end"
         return "analyze"
 
@@ -261,12 +254,12 @@ class ReportAgent:
     @staticmethod
     def _build_initial_state(
         url: str = "",
-        douyin_id: str = "",
+        keyword: str = "",
         request_id: str = "",
     ) -> VideoProcessingState:
         return {
             "url": url,
-            "douyin_id": douyin_id,
+            "keyword": keyword,
             "video_info": None,
             "video_path": None,
             "download_error": None,
@@ -289,14 +282,14 @@ class ReportAgent:
     def run(
         self,
         url: str = "",
-        douyin_id: str = "",
+        keyword: str = "",
         request_id: str = "",
     ) -> Dict[str, Any]:
         """同步运行研报生成
 
         Args:
-            url: 抖音视频/主页 URL
-            douyin_id: 抖音号
+            url: 抖音视频 URL
+            keyword: 搜索关键词/主题
             request_id: 请求ID（透传给 LangSmith）
 
         Returns:
@@ -312,7 +305,7 @@ class ReportAgent:
             request_id=rid,
         ))
 
-        initial = self._build_initial_state(url=url, douyin_id=douyin_id, request_id=rid)
+        initial = self._build_initial_state(url=url, keyword=keyword, request_id=rid)
 
         try:
             result = self.graph.invoke(initial)
@@ -391,7 +384,7 @@ class ReportAgent:
     async def stream_run(
         self,
         url: str = "",
-        douyin_id: str = "",
+        keyword: str = "",
         request_id: str = "",
     ) -> AsyncGenerator[WorkflowEvent, None]:
         """流式运行研报生成
@@ -419,7 +412,7 @@ class ReportAgent:
             request_id=rid,
         )
 
-        initial = self._build_initial_state(url=url, douyin_id=douyin_id, request_id=rid)
+        initial = self._build_initial_state(url=url, keyword=keyword, request_id=rid)
 
         try:
             # 使用 graph.astream() 遍历节点

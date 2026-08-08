@@ -1,0 +1,36 @@
+# 依赖与虚拟环境
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# 测试 / 覆盖率 / 缓存
+tests/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# 环境与密钥
+.env
+.env.*
+*.pem
+*.key
+
+# 数据与日志
+data/
+logs/
+*.log
+.streamlit/secrets.toml
+
+# Git / CI 自身
+.git/
+.github/
+
+# 文档（保留 README）
+*.md
+!README.md
+.docker/
